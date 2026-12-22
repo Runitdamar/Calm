@@ -71,8 +71,13 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         val on = isServiceOn()
-        status.text = if (on) "Calm is on" else "Calm is off. Enable \"Calm blocker\"."
-        status.setTextColor(Color.parseColor(if (on) "#7FD1B9" else "#FF8A80"))
+        status.text = when {
+            !on -> "Calm is off. Enable \"Calm blocker\"."
+            !BlockerService.running -> "Enabled but not running. Turn \"Calm blocker\" off and on."
+            else -> "Calm is on"
+        }
+        val good = on && BlockerService.running
+        status.setTextColor(Color.parseColor(if (good) "#7FD1B9" else "#FF8A80"))
     }
 
     private fun isServiceOn(): Boolean {
@@ -100,8 +105,9 @@ class MainActivity : Activity() {
             val edit = prefs.edit().putBoolean(key, checked)
             // Start every recording from empty
             if (key == BlockerService.RECORD && checked) {
-                edit.remove("ids_${BlockerService.YOUTUBE}")
-                edit.remove("ids_${BlockerService.INSTAGRAM}")
+                for (app in listOf(BlockerService.YOUTUBE, BlockerService.INSTAGRAM)) {
+                    edit.remove("ids_$app").remove("events_$app").remove("noscreen_$app")
+                }
             }
             edit.apply()
         }
@@ -112,10 +118,13 @@ class MainActivity : Activity() {
     }
 
     private fun copyIds() {
-        val text = listOf(BlockerService.YOUTUBE, BlockerService.INSTAGRAM).joinToString("\n\n") {
+        val apps = listOf(BlockerService.YOUTUBE, BlockerService.INSTAGRAM)
+        val report = apps.joinToString("\n\n") {
             val ids = prefs.getStringSet("ids_$it", emptySet()) ?: emptySet()
-            "$it:\n${ids.sorted().joinToString(", ")}"
+            "$it:\nevents=${prefs.getInt("events_$it", 0)} " +
+                "noscreen=${prefs.getInt("noscreen_$it", 0)}\n${ids.sorted().joinToString(", ")}"
         }
+        val text = "running=${BlockerService.running}\n\n$report"
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Calm IDs", text))
         Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()

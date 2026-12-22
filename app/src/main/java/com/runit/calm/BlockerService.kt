@@ -2,6 +2,7 @@ package com.runit.calm
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
@@ -19,19 +20,47 @@ class BlockerService : AccessibilityService() {
 
     override fun onServiceConnected() {
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        running = true
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        running = false
+        return super.onUnbind(intent)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (!::prefs.isInitialized) return
         val app = event.packageName?.toString() ?: return
-        val root = rootInActiveWindow ?: return
-        if (root.packageName?.toString() != app) return
+        count("events_$app")
+
+        val root = findRoot(event, app)
+        if (root == null) {
+            count("noscreen_$app")
+            return
+        }
 
         if (prefs.getBoolean(RECORD, false)) record(root, app)
 
         when (app) {
             YOUTUBE -> if (prefs.getBoolean(SHORTS, true)) checkShorts(root)
             INSTAGRAM -> if (prefs.getBoolean(REELS, true)) checkReels(root, event)
+        }
+    }
+
+    // Some phones give no active window, so fall back to other routes
+    private fun findRoot(event: AccessibilityEvent, app: String): AccessibilityNodeInfo? {
+        rootInActiveWindow?.let { if (it.packageName?.toString() == app) return it }
+        for (window in windows) {
+            val root = window.root ?: continue
+            if (root.packageName?.toString() == app) return root
+        }
+        var node = event.source ?: return null
+        while (true) node = node.parent ?: return node
+    }
+
+    private fun count(key: String) {
+        if (prefs.getBoolean(RECORD, false)) {
+            prefs.edit().putInt(key, prefs.getInt(key, 0) + 1).apply()
         }
     }
 
@@ -105,6 +134,10 @@ class BlockerService : AccessibilityService() {
     override fun onInterrupt() {}
 
     companion object {
+        // True while Android has the service connected
+        var running = false
+            private set
+
         const val PREFS = "calm"
         const val SHORTS = "block_shorts"
         const val REELS = "block_reels"

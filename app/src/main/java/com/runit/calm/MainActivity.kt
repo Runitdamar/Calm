@@ -1,223 +1,125 @@
 package com.runit.calm
 
-import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
+import android.content.SharedPreferences
 import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.FrameLayout
+import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
 
-    private val names = listOf("YouTube", "Instagram")
-    private val homes = listOf("https://m.youtube.com/", "https://www.instagram.com/")
-    private val allowedHosts = listOf(
-        "youtube.com", "youtu.be", "google.com", "instagram.com", "facebook.com"
-    )
-
-    private val webViews = mutableListOf<WebView>()
-    private val tabs = mutableListOf<TextView>()
-    private var current = 0
-
-    private lateinit var root: FrameLayout
-    private lateinit var content: LinearLayout
-    private var fullscreenView: View? = null
-    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
-    private var fileCallback: ValueCallback<Array<Uri>>? = null
-
-    private val filterScript by lazy {
-        assets.open("filter.js").bufferedReader().use { it.readText() }
-    }
+    private lateinit var prefs: SharedPreferences
+    private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences(BlockerService.PREFS, Context.MODE_PRIVATE)
 
-        root = FrameLayout(this)
-        root.setBackgroundColor(Color.BLACK)
-        root.fitsSystemWindows = true
+        val page = LinearLayout(this)
+        page.orientation = LinearLayout.VERTICAL
+        page.setPadding(dp(24), dp(32), dp(24), dp(32))
 
-        content = LinearLayout(this)
-        content.orientation = LinearLayout.VERTICAL
+        val logo = ImageView(this)
+        logo.setImageResource(R.drawable.ic_launcher)
+        page.addView(logo, LinearLayout.LayoutParams(dp(96), dp(96)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
 
-        val pages = FrameLayout(this)
-        content.addView(pages, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        status = TextView(this)
+        status.textSize = 18f
+        status.gravity = Gravity.CENTER
+        status.setPadding(0, dp(20), 0, dp(12))
+        page.addView(status)
 
-        val bar = LinearLayout(this)
-        bar.setBackgroundColor(Color.parseColor("#101418"))
-        content.addView(bar, LinearLayout.LayoutParams(MATCH, dp(52)))
+        page.addView(button("Open Accessibility settings") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
 
-        for (i in names.indices) {
-            val web = createWebView()
-            web.visibility = View.GONE
-            pages.addView(web, FrameLayout.LayoutParams(MATCH, MATCH))
-            webViews.add(web)
+        page.addView(toggle("Block YouTube Shorts", BlockerService.SHORTS, true))
+        page.addView(toggle("Block Instagram Reels", BlockerService.REELS, true))
 
-            val tab = TextView(this)
-            tab.text = names[i]
-            tab.textSize = 15f
-            tab.gravity = Gravity.CENTER
-            tab.setOnClickListener { show(i) }
-            bar.addView(tab, LinearLayout.LayoutParams(0, MATCH, 1f))
-            tabs.add(tab)
-        }
+        val help = TextView(this)
+        help.text = "Blocking not working? Turn on recording, open the screen that " +
+            "slipped through, come back and copy the IDs."
+        help.setTextColor(Color.GRAY)
+        help.setPadding(0, dp(32), 0, 0)
+        page.addView(help)
 
-        root.addView(content, FrameLayout.LayoutParams(MATCH, MATCH))
-        setContentView(root)
-        show(savedInstanceState?.getInt("tab") ?: 0)
-    }
+        page.addView(toggle("Record screen IDs", BlockerService.RECORD, false))
+        page.addView(button("Copy recorded IDs") { copyIds() })
 
-    private fun show(index: Int) {
-        // Tapping the open tab again goes back to its home page
-        val reselect = index == current && webViews[index].url != null
-        webViews[current].onPause()
-        current = index
-
-        for (i in webViews.indices) {
-            webViews[i].visibility = if (i == index) View.VISIBLE else View.GONE
-            tabs[i].setTextColor(Color.parseColor(if (i == index) "#7FD1B9" else "#8A949E"))
-        }
-
-        val web = webViews[index]
-        web.onResume()
-        if (web.url == null || reselect) web.loadUrl(homes[index])
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun createWebView(): WebView {
-        val web = WebView(this)
-        web.settings.javaScriptEnabled = true
-        web.settings.domStorageEnabled = true
-        CookieManager.getInstance().setAcceptCookie(true)
-
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val uri = request.url
-                val host = uri.host ?: ""
-                val inside = uri.scheme == "https" &&
-                    allowedHosts.any { host == it || host.endsWith(".$it") }
-                if (inside) return false
-                if (uri.scheme == "https" || uri.scheme == "http") {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    } catch (e: ActivityNotFoundException) {
-                        // No browser installed
-                    }
-                }
-                // Other schemes (open-in-app links) are ignored
-                return true
-            }
-
-            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                view.evaluateJavascript(filterScript, null)
-            }
-
-            override fun onPageFinished(view: WebView, url: String?) {
-                view.evaluateJavascript(filterScript, null)
-                CookieManager.getInstance().flush()
-            }
-
-            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                view.evaluateJavascript(filterScript, null)
-            }
-        }
-
-        web.webChromeClient = object : WebChromeClient() {
-            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                fullscreenView = view
-                fullscreenCallback = callback
-                content.visibility = View.GONE
-                root.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
-                window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
-            }
-
-            override fun onHideCustomView() {
-                fullscreenView?.let { root.removeView(it) }
-                fullscreenView = null
-                fullscreenCallback = null
-                content.visibility = View.VISIBLE
-                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-            }
-
-            override fun onShowFileChooser(
-                view: WebView,
-                callback: ValueCallback<Array<Uri>>,
-                params: FileChooserParams
-            ): Boolean {
-                fileCallback?.onReceiveValue(null)
-                fileCallback = callback
-                return try {
-                    startActivityForResult(params.createIntent(), FILE_REQUEST)
-                    true
-                } catch (e: ActivityNotFoundException) {
-                    fileCallback = null
-                    false
-                }
-            }
-        }
-        return web
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == FILE_REQUEST) {
-            fileCallback?.onReceiveValue(
-                WebChromeClient.FileChooserParams.parseResult(resultCode, data)
-            )
-            fileCallback = null
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        val web = webViews[current]
-        when {
-            fullscreenView != null -> fullscreenCallback?.onCustomViewHidden()
-            web.canGoBack() -> web.goBack()
-            else -> super.onBackPressed()
-        }
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putInt("tab", current)
-    }
-
-    override fun onPause() {
-        super.onPause()
-        webViews[current].onPause()
-        CookieManager.getInstance().flush()
+        val scroll = ScrollView(this)
+        scroll.fitsSystemWindows = true
+        scroll.addView(page)
+        setContentView(scroll)
     }
 
     override fun onResume() {
         super.onResume()
-        webViews[current].onResume()
+        val on = isServiceOn()
+        status.text = if (on) "Calm is on" else "Calm is off. Enable \"Calm blocker\"."
+        status.setTextColor(Color.parseColor(if (on) "#7FD1B9" else "#FF8A80"))
     }
 
-    override fun onDestroy() {
-        webViews.forEach { it.destroy() }
-        super.onDestroy()
+    private fun isServiceOn(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val mine = ComponentName(this, BlockerService::class.java)
+        return enabled.split(':').any { ComponentName.unflattenFromString(it) == mine }
+    }
+
+    private fun button(label: String, action: () -> Unit): Button {
+        val button = Button(this)
+        button.text = label
+        button.setOnClickListener { action() }
+        return button
+    }
+
+    private fun toggle(label: String, key: String, default: Boolean): Switch {
+        val view = Switch(this)
+        view.text = label
+        view.textSize = 16f
+        view.setPadding(0, dp(16), 0, dp(8))
+        view.isChecked = prefs.getBoolean(key, default)
+        view.setOnCheckedChangeListener { _, checked ->
+            val edit = prefs.edit().putBoolean(key, checked)
+            // Start every recording from empty
+            if (key == BlockerService.RECORD && checked) {
+                edit.remove("ids_${BlockerService.YOUTUBE}")
+                edit.remove("ids_${BlockerService.INSTAGRAM}")
+            }
+            edit.apply()
+        }
+        view.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        return view
+    }
+
+    private fun copyIds() {
+        val text = listOf(BlockerService.YOUTUBE, BlockerService.INSTAGRAM).joinToString("\n\n") {
+            val ids = prefs.getStringSet("ids_$it", emptySet()) ?: emptySet()
+            "$it:\n${ids.sorted().joinToString(", ")}"
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Calm IDs", text))
+        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
-    companion object {
-        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
-        private const val FILE_REQUEST = 1
-    }
 }

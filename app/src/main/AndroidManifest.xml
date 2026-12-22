@@ -3,8 +3,8 @@
 
     <application
         android:label="Calm"
-        android:icon="@drawable/ic_launcher"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/CalmTheme">
         <activity
             android:name=".MainActivity"
             android:exported="true">

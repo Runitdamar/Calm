@@ -1,10 +1,12 @@
 workflows:
-  calm-debug:
-    name: Calm debug APK
+  calm-release:
+    name: Calm APK
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:
       java: 17
+      android_signing:
+        - calm_keystore
     scripts:
       - name: Get Gradle
         script: |
@@ -13,6 +15,6 @@ workflows:
       - name: Set SDK path
         script: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
       - name: Build APK
-        script: /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon
+        script: /tmp/gradle-8.7/bin/gradle assembleRelease --no-daemon
     artifacts:
-      - app/build/outputs/apk/debug/*.apk
+      - app/build/outputs/apk/release/*.apk

@@ -105,7 +105,7 @@ class BlockerService : AccessibilityService() {
         if (now - lastBack < 1200) return
         lastBack = now
         firstReel = -1
-        performGlobalAction(GLOBAL_ACTION_BACK)
+        if (performGlobalAction(GLOBAL_ACTION_BACK)) Stats.add(prefs)
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 

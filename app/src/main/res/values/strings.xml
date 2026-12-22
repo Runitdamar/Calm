@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="service_description">Calm watches only YouTube and Instagram and presses Back when Shorts or Reels open. Nothing leaves your phone.</string>
+    <string name="service_description">Calm watches only YouTube and Instagram. It backs out of Shorts and Reels, covers their tab icons and enforces your focus times. Nothing leaves your phone.</string>
 </resources>

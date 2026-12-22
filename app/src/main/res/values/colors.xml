@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="background">#0B111B</color>
-    <color name="card">#151E2C</color>
-    <color name="accent">#A9C1E8</color>
-    <color name="text">#F2F4F8</color>
-    <color name="muted">#8793A8</color>
-    <color name="warning">#FF9B8A</color>
+    <color name="background">#F6F3EF</color>
+    <color name="card">#E5E8EF</color>
+    <color name="navy">#0B1A30</color>
+    <color name="muted">#48566F</color>
+    <color name="mist">#A9B8CF</color>
+    <color name="good">#1F7A55</color>
+    <color name="warning">#B3453A</color>
     <color name="icon_background">#E8E9EE</color>
 </resources>

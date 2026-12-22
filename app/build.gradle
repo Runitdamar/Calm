@@ -13,7 +13,7 @@ android {
         targetSdk 34
         // Codemagic's build number keeps every new APK newer than the last
         versionCode 100 + (System.getenv('BUILD_NUMBER') ?: '0').toInteger()
-        versionName '1.0'
+        versionName '2.0'
     }
 
     // The key lives in Codemagic, never in this repository

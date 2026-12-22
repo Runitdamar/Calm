@@ -1,6 +1,8 @@
 package com.runit.calm
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.admin.DevicePolicyManager
 import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -382,12 +384,22 @@ class MainActivity : Activity() {
         blocking.addView(toggle("Hide Shorts and Reels tab icons", prefs.getBoolean(Rules.HIDE_ICONS, true)) {
             prefs.edit().putBoolean(Rules.HIDE_ICONS, it).apply()
         })
-        blocking.addView(text(
-            "Block Explore hides Instagram's search tab, so search goes too. " +
-                "A Reel someone sends you still plays.",
-            12f, R.color.muted
-        ))
+        blocking.addView(setting("Only play Reels sent to me", Rules.SENT_ONLY))
+        blocking.addView(setting("Instagram: messages only", Rules.DMS_ONLY))
+        blocking.addView(setting("Stop at \"all caught up\"", Rules.CAUGHT_UP))
+        blocking.addView(setting("Block Explore (search still works)", Rules.EXPLORE))
         page.addView(blocking, spaced())
+
+        val keep = card()
+        keep.addView(text("Uninstall protection", 17f))
+        keep.addView(text(
+            "Stops Calm being deleted until you switch this off here.", 12f, R.color.muted
+        ))
+        val protectedNow = devicePolicy().isAdminActive(admin())
+        keep.addView(button(if (protectedNow) "Turn off" else "Turn on") {
+            if (protectedNow) confirmUnprotect() else protect()
+        }, spaced(10))
+        page.addView(keep, spaced())
 
         val tools = card()
         tools.addView(text("Troubleshooting", 17f))
@@ -403,6 +415,37 @@ class MainActivity : Activity() {
         })
         tools.addView(button("Copy report") { copyReport() })
         page.addView(tools, spaced())
+    }
+
+    private fun setting(label: String, key: String) =
+        toggle(label, prefs.getBoolean(key, false)) { prefs.edit().putBoolean(key, it).apply() }
+
+    private fun devicePolicy() =
+        getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+
+    private fun admin() = ComponentName(this, AdminReceiver::class.java)
+
+    private fun protect() {
+        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+        intent.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin())
+        intent.putExtra(
+            DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+            "Only stops Calm being uninstalled. It cannot lock or wipe the phone."
+        )
+        open(intent)
+    }
+
+    private fun confirmUnprotect() {
+        AlertDialog.Builder(this)
+            .setTitle("Turn off protection?")
+            .setMessage("Calm can be uninstalled again, and blocking goes with it.")
+            .setNegativeButton("Keep it", null)
+            .setPositiveButton("Turn off") { _, _ ->
+                devicePolicy().removeActiveAdmin(admin())
+                // Android applies this a moment later
+                window.decorView.postDelayed({ refresh() }, 500)
+            }
+            .show()
     }
 
     private fun ready() = isServiceOn() && BlockerService.running

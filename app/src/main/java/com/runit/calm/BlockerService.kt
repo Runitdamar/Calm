@@ -14,15 +14,26 @@ import android.widget.Toast
 class BlockerService : AccessibilityService() {
 
     private lateinit var prefs: SharedPreferences
-    private lateinit var cover: IconCover
+    private lateinit var cover: Overlays
     private val handler = Handler(Looper.getMainLooper())
     private var lastBack = 0L
     private var lastRecord = 0L
     private var lastRuleCheck = 0L
     private var activeApp: String? = null
 
-    // Position of the first Reel opened from a chat or the feed, -1 if none
+    // The first Reel opened from a chat or the feed, to notice a swipe to another
     private var firstReel = -1
+    private var firstAuthor: String? = null
+    private var reelOpenedAt = 0L
+    private var lastDmJump = 0L
+
+    // Gives a sent Reel's reply box time to appear before strict mode decides
+    private val sentCheck = Runnable {
+        val root = findRoot(null, Rules.INSTAGRAM) ?: return@Runnable
+        val pager = visibleNode(root, "${Rules.INSTAGRAM}:id/$REELS_PAGER")
+        val reply = visibleNode(root, "${Rules.INSTAGRAM}:id/reel_viewer_message_composer")
+        if (pager != null && reply == null) goBack("Only sent Reels play")
+    }
 
     // Events stop when the app is left, so the covers are checked on a timer
     private val coverWatch = object : Runnable {
@@ -45,7 +56,7 @@ class BlockerService : AccessibilityService() {
 
     override fun onServiceConnected() {
         prefs = Rules.prefs(this)
-        cover = IconCover(this)
+        cover = Overlays(this)
         running = true
         handler.postDelayed(ruleWatch, 10_000)
     }
@@ -75,7 +86,10 @@ class BlockerService : AccessibilityService() {
 
         when (app) {
             Rules.YOUTUBE -> if (prefs.getBoolean(Rules.SHORTS, true)) checkShorts(root)
-            Rules.INSTAGRAM -> if (prefs.getBoolean(Rules.REELS, true)) checkReels(root, event)
+            Rules.INSTAGRAM -> {
+                if (prefs.getBoolean(Rules.DMS_ONLY, false)) keepInMessages(root)
+                if (prefs.getBoolean(Rules.REELS, true)) checkReels(root, event)
+            }
         }
 
         updateCovers(root, app)
@@ -95,19 +109,75 @@ class BlockerService : AccessibilityService() {
     }
 
     private fun updateCovers(root: AccessibilityNodeInfo, app: String) {
-        val targets = HashMap<String, Rect>()
-        if (prefs.getBoolean(Rules.HIDE_ICONS, true)) {
-            if (app == Rules.INSTAGRAM && prefs.getBoolean(Rules.REELS, true)) {
-                place(visibleNode(root, "$app:id/clips_tab"))?.let { targets["reels"] = it }
+        val patches = HashMap<String, Patch>()
+        val icons = prefs.getBoolean(Rules.HIDE_ICONS, true)
+        if (app == Rules.INSTAGRAM) {
+            if (icons && prefs.getBoolean(Rules.REELS, true)) {
+                place(visibleNode(root, "$app:id/clips_tab"))?.let { patches["reels"] = Patch(it) }
             }
-            if (app == Rules.YOUTUBE && prefs.getBoolean(Rules.SHORTS, true)) {
-                place(shortsTab(root))?.let { targets["shorts"] = it }
+            if (prefs.getBoolean(Rules.EXPLORE, false)) {
+                exploreCurtain(root)?.let { patches["explore"] = it }
+            }
+            if (prefs.getBoolean(Rules.CAUGHT_UP, false)) {
+                caughtUpCurtain(root)?.let { patches["caughtup"] = it }
             }
         }
-        if (app == Rules.INSTAGRAM && prefs.getBoolean(Rules.EXPLORE, false)) {
-            place(visibleNode(root, "$app:id/search_tab"))?.let { targets["explore"] = it }
+        if (app == Rules.YOUTUBE && icons && prefs.getBoolean(Rules.SHORTS, true)) {
+            place(shortsTab(root))?.let { patches["shorts"] = Patch(it) }
         }
-        cover.show(targets, app)
+        cover.show(patches, app)
+    }
+
+    // Covers the Explore grid but leaves the search box; it lifts once searching starts
+    private fun exploreCurtain(root: AccessibilityNodeInfo): Patch? {
+        val app = Rules.INSTAGRAM
+        if (!isSelected(root, "$app:id/search_tab")) return null
+        val box = visibleNode(root, "$app:id/action_bar_search_edit_text") ?: return null
+        if (box.isFocused || visibleNode(root, "$app:id/action_bar_button_back") != null) return null
+        val top = place(box) ?: return null
+        val bar = place(visibleNode(root, "$app:id/tab_bar")) ?: return null
+        val area = Rect(bar.left, top.bottom + 16, bar.right, bar.top)
+        if (area.height() <= 0) return null
+        return Patch(area, "Explore is off", "Search still works.")
+    }
+
+    // Instagram marks the end of followed posts; suggestions start after it
+    private fun caughtUpCurtain(root: AccessibilityNodeInfo): Patch? {
+        val app = Rules.INSTAGRAM
+        if (!isSelected(root, "$app:id/feed_tab")) return null
+        visibleNode(root, "$app:id/end_of_feed_demarcator_container") ?: return null
+        val header = place(visibleNode(root, "$app:id/main_feed_action_bar")) ?: return null
+        val bar = place(visibleNode(root, "$app:id/tab_bar")) ?: return null
+        val area = Rect(bar.left, header.bottom, bar.right, bar.top)
+        if (area.height() <= 0) return null
+        return Patch(area, "You're all caught up", "The rest is suggestions.", "Back to top") {
+            val now = findRoot(null, app)
+            if (now != null) click(visibleNode(now, "$app:id/feed_tab"))
+        }
+    }
+
+    // Jumps to messages whenever another main tab is showing
+    private fun keepInMessages(root: AccessibilityNodeInfo) {
+        val app = Rules.INSTAGRAM
+        visibleNode(root, "$app:id/tab_bar") ?: return
+        val messages = visibleNode(root, "$app:id/direct_tab") ?: return
+        if (isSelected(root, "$app:id/direct_tab")) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastDmJump < 1200) return
+        lastDmJump = now
+        click(messages)
+    }
+
+    // A tab's selected state may sit on the tab or on something inside it
+    private fun isSelected(root: AccessibilityNodeInfo, id: String): Boolean =
+        root.findAccessibilityNodeInfosByViewId(id).any { tab ->
+            tab.isSelected || (0 until tab.childCount).any { tab.getChild(it)?.isSelected == true }
+        }
+
+    private fun click(node: AccessibilityNodeInfo?) {
+        var target = node
+        while (target != null && !target.isClickable) target = target.parent
+        target?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     private fun place(node: AccessibilityNodeInfo?): Rect? {
@@ -161,21 +231,37 @@ class BlockerService : AccessibilityService() {
     }
 
     private fun checkReels(root: AccessibilityNodeInfo, event: AccessibilityEvent) {
-        if (visibleNode(root, "${Rules.INSTAGRAM}:id/$REELS_PAGER") == null) {
-            firstReel = -1
+        val app = Rules.INSTAGRAM
+        if (visibleNode(root, "$app:id/$REELS_PAGER") == null) {
+            forgetReel()
             return
         }
 
         // The Reels tab is blocked straight away
-        val onReelsTab = root
-            .findAccessibilityNodeInfosByViewId("${Rules.INSTAGRAM}:id/clips_tab")
-            .any { it.isSelected }
-        if (onReelsTab) {
+        if (isSelected(root, "$app:id/clips_tab")) {
             goBack("Reels blocked")
             return
         }
 
-        // A Reel someone sent can be watched, but not swiped past
+        val now = SystemClock.elapsedRealtime()
+        if (reelOpenedAt == 0L) {
+            reelOpenedAt = now
+            if (prefs.getBoolean(Rules.SENT_ONLY, false)) handler.postDelayed(sentCheck, 900)
+        }
+
+        // A changed author means a swipe. The name stays in memory and is never saved.
+        val author = visibleNode(root, "$app:id/clips_author_username")?.text?.toString()
+        if (!author.isNullOrEmpty()) {
+            val first = firstAuthor
+            if (first == null) {
+                firstAuthor = author
+            } else if (author != first) {
+                goBack("No Reel scrolling")
+                return
+            }
+        }
+
+        // Scroll position catches two Reels in a row from the same author
         if (event.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) return
         val source = event.source?.viewIdResourceName ?: return
         if (!source.endsWith("/$REELS_PAGER") || event.fromIndex < 0) return
@@ -187,6 +273,13 @@ class BlockerService : AccessibilityService() {
         }
     }
 
+    private fun forgetReel() {
+        firstReel = -1
+        firstAuthor = null
+        reelOpenedAt = 0L
+        handler.removeCallbacks(sentCheck)
+    }
+
     private fun visibleNode(root: AccessibilityNodeInfo, id: String): AccessibilityNodeInfo? =
         root.findAccessibilityNodeInfosByViewId(id).firstOrNull { it.isVisibleToUser }
 
@@ -194,7 +287,7 @@ class BlockerService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastBack < 1200) return
         lastBack = now
-        firstReel = -1
+        forgetReel()
         if (performGlobalAction(GLOBAL_ACTION_BACK)) Stats.add(prefs)
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
@@ -229,7 +322,7 @@ class BlockerService : AccessibilityService() {
             private set
 
         // These names belong to YouTube and Instagram and can change with updates
-        private val SHORTS_IDS = listOf("reel_recycler", "reel_player_page_container")
+        private val SHORTS_IDS = listOf("reel_recycler", "reel_player_page_container", "shorts_player_container")
         private const val REELS_PAGER = "clips_viewer_view_pager"
     }
 }

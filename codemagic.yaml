@@ -1,0 +1,18 @@
+workflows:
+  calm-debug:
+    name: Calm debug APK
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      java: 17
+    scripts:
+      - name: Get Gradle
+        script: |
+          curl -sSfL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+      - name: Set SDK path
+        script: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+      - name: Build APK
+        script: /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon
+    artifacts:
+      - app/build/outputs/apk/debug/*.apk
